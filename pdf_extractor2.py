@@ -152,40 +152,39 @@ class PDFExtractor:
         """Extract data using targeted patterns based on the actual text structure."""
         targeted_data = {}
         
-        # Define the specific patterns we found in the text
+        # Updated targeted patterns to be more flexible for variations in petrochemical PDFs
         targeted_patterns = {
-            'tag_no': r'Tag No\.\s+(\w+)',
-            'service': r'Service\s+(\w+)',
-            'line_no': r'Line No\.\s+(\w+)',
-            'area_classification': r'Area Classification\s+(\w+)',
-            'ambient_temp_min': r'Ambient Temperature:\s*Min\.\s*Max\.\s+(\w+)',
-            'ambient_temp_max': r'Ambient Temperature:\s*Min\.\s*Max\.\s+\w+\s+(\w+)',
-            'sound_pressure': r'Allowable Sound Pressure Level dBA\s+(\w+)',
-            'tightness_requirements': r'Tightness Requirements\s+(\w+)',
-            'power_failure_position': r'Power Failure Position\s+(\w+)',
-            'line_size_inlet': r'Line Size and Schedule Inlet Outlet\s+(\w+)',
-            'line_size_outlet': r'Line Size and Schedule Inlet Outlet\s+\w+\s+(\w+)',
-            'design_pressure': r'Design Pressure\s+(\w+)',
-            'design_temperature': r'Design Temperature\s+(\w+)',
-            'operating_pressure': r'Operating Pressure\s+(\w+)',
-            'operating_temperature': r'Operating Temperature\s+(\w+)',
-            'flow_rate': r'Flow Rate\s+(\w+)',
-            'valve_type': r'Valve Type\s+(\w+)',
-            'valve_size': r'Valve Size\s+(\w+)',
-            'body_material': r'Body Material\s+(\w+)',
-            'seat_material': r'Seat Material\s+(\w+)',
-            'actuator_type': r'Actuator Type\s+(\w+)',
-            'manufacturer': r'Manufacturer\s+(\w+)',
-            'model': r'Model\s+(\w+)',
-            'serial_number': r'Serial Number\s+(\w+)',
-            'design_code': r'Design Code\s+(\w+)',
-            'test_pressure': r'Test Pressure\s+(\w+)',
-            'operating_torque': r'Operating Torque\s+(\w+)'
+            'tag_no': r'(?i)Tag No\.?\s*(\S+)',
+            'service': r'(?i)Service\s*(\S+)',
+            'line_no': r'(?i)Line No\.?\s*(\S+)',
+            'area_classification': r'(?i)Area Classification\s*(\S+)',
+            'ambient_temp_min': r'(?i)Ambient Temperature:\s*Min\.?\s*Max\.?\s*(\S+)',
+            'ambient_temp_max': r'(?i)Ambient Temperature:\s*Min\.?\s*Max\.?\s+\S+\s*(\S+)',
+            'sound_pressure': r'(?i)Allowable Sound Pressure Level dBA\s*(\S+)',
+            'tightness_requirements': r'(?i)Tightness Requirements\s*(\S+)',
+            'power_failure_position': r'(?i)Power Failure Position\s*(\S+)',
+            'line_size_inlet': r'(?i)Line Size and Schedule Inlet Outlet\s*(\S+)',
+            'line_size_outlet': r'(?i)Line Size and Schedule Inlet Outlet\s+\S+\s*(\S+)',
+            'design_pressure': r'(?i)Design Pressure\s*(\S+)',
+            'design_temperature': r'(?i)Design Temperature\s*(\S+)',
+            'operating_pressure': r'(?i)Operating Pressure\s*(\S+)',
+            'operating_temperature': r'(?i)Operating Temperature\s*(\S+)',
+            'flow_rate': r'(?i)Flow Rate\s*(\S+)',
+            'valve_type': r'(?i)Valve Type\s*(\S+)',
+            'valve_size': r'(?i)Valve Size\s*(\S+)',
+            'body_material': r'(?i)Body Material\s*(\S+)',
+            'seat_material': r'(?i)Seat Material\s*(\S+)',
+            'actuator_type': r'(?i)Actuator Type\s*(\S+)',
+            'manufacturer': r'(?i)Manufacturer\s*(\S+)',
+            'model': r'(?i)Model\s*(\S+)',
+            'serial_number': r'(?i)Serial Number\s*(\S+)',
+            'design_code': r'(?i)Design Code\s*(\S+)',
+            'test_pressure': r'(?i)Test Pressure\s*(\S+)',
+            'operating_torque': r'(?i)Operating Torque\s*(\S+)'
         }
         
-        # Extract using targeted patterns
         for field_name, pattern in targeted_patterns.items():
-            matches = re.findall(pattern, text_content, re.IGNORECASE)
+            matches = re.findall(pattern, text_content)
             if matches:
                 value = matches[0].strip()
                 if value and value not in ['None', 'nan', '']:
@@ -211,6 +210,13 @@ class PDFExtractor:
             if table.empty:
                 continue
                 
+            # First, try the petrochemical-specific extraction for better alignment
+            petrochemical_data = self._extract_petrochemical_table_structure(table)
+            if petrochemical_data:
+                table_data.update(petrochemical_data)
+                continue  # Skip generic extraction if petrochemical extraction found data
+            
+            # Fallback to generic extraction if petrochemical extraction didn't work
             # Convert table to string for easier processing
             table_str = table.to_string()
             
@@ -564,6 +570,125 @@ class PDFExtractor:
             logger.debug(f"Error getting adjacent clean value: {e}")
             return ""
     
+    def _extract_petrochemical_table_structure(self, table: pd.DataFrame) -> Dict[str, Any]:
+        """Extract data from petrochemical engineering table structure with proper alignment."""
+        extracted_data = {}
+        
+        try:
+            # Handle the two-section table structure we see in petrochemical PDFs
+            # Left section: Field names and their corresponding data fields
+            # Right section: Additional specifications and values
+            
+            # First, identify the structure by looking for common patterns
+            table_str = table.to_string()
+            
+            # Extract field mappings from the left section
+            left_section_fields = {
+                'project_name': ['Project Name', 'roject Name'],
+                'pid_no': ['P&ID No', 'pid_no'],
+                'service': ['Service', 'cmpnt_serv'],
+                'location': ['Location', 'cmpnt_loc_id'],
+                'line_no': ['Line No', 'line_num'],
+                'equipment_no': ['Equipment No', 'equip_id'],
+                'area_classification': ['Area Classification', 'udt_support_id16'],
+                'design_pressure': ['Design Press', 'pd_press'],
+                'design_temperature': ['Design Temp', 'pd_design'],
+                'spec_udf_c09': ['spec udf c09', 'spec_udf_c10']
+            }
+            
+            # Extract right section fields
+            right_section_fields = {
+                'tag_number': ['Tag Number', 'cmpnt_name'],
+                'plant_name': ['Plant Name', 'plant_id'],
+                'area_name': ['Area Name', 'area_id'],
+                'unit_name': ['Unit Name', 'unit_id'],
+                'work_breakdown': ['Work Breakdown Structure', 'udf_c10'],
+                'ambient_temp': ['Ambient Temp', 'spec_ud'],
+                'atmospheric_pressure': ['Atmospheric Pressure', 'spec_udf_c11'],
+                'mwp_design_temp': ['MWP @ Design Temp', 'spec_udf_c27'],
+                'spec_udf_c15': ['spec udf c15', 'spec_udf_c13'],
+                'spec_udf_c16': ['spec udf c16']
+            }
+            
+            # Process left section
+            for field_name, patterns in left_section_fields.items():
+                for pattern in patterns:
+                    value = self._find_aligned_value(table, pattern)
+                    if value:
+                        extracted_data[field_name] = value
+                        break
+            
+            # Process right section
+            for field_name, patterns in right_section_fields.items():
+                for pattern in patterns:
+                    value = self._find_aligned_value(table, pattern)
+                    if value:
+                        extracted_data[field_name] = value
+                        break
+            
+            # Handle Units columns properly
+            units_data = self._extract_units_data(table)
+            extracted_data.update(units_data)
+            
+        except Exception as e:
+            logger.warning(f"Error in petrochemical table extraction: {e}")
+        
+        return extracted_data
+    
+    def _find_aligned_value(self, table: pd.DataFrame, field_pattern: str) -> str:
+        """Find the value that corresponds to a field pattern with proper alignment."""
+        try:
+            # Look for the pattern in the table
+            for idx, row in table.iterrows():
+                for col_idx, col_name in enumerate(table.columns):
+                    cell_value = str(row[col_name]) if pd.notna(row[col_name]) else ""
+                    
+                    if re.search(field_pattern, cell_value, re.IGNORECASE):
+                        # Look for the corresponding value in the next column
+                        if col_idx + 1 < len(table.columns):
+                            next_col = table.columns[col_idx + 1]
+                            next_value = row[next_col]
+                            if pd.notna(next_value) and str(next_value).strip() and str(next_value).strip() not in ['None', 'nan', '']:
+                                return str(next_value).strip()
+                        
+                        # If not found in next column, look in the same row but different columns
+                        for other_col in table.columns:
+                            if other_col != col_name:
+                                other_value = row[other_col]
+                                if pd.notna(other_value) and str(other_value).strip() and str(other_value).strip() not in ['None', 'nan', '']:
+                                    # Check if this looks like a value (not another field name)
+                                    if not re.search(r'[A-Za-z_]+', str(other_value)):
+                                        return str(other_value).strip()
+            
+            return ""
+            
+        except Exception as e:
+            logger.debug(f"Error finding aligned value for {field_pattern}: {e}")
+            return ""
+    
+    def _extract_units_data(self, table: pd.DataFrame) -> Dict[str, Any]:
+        """Extract units data from the table structure."""
+        units_data = {}
+        
+        try:
+            # Look for "Units" columns and their corresponding values
+            for idx, row in table.iterrows():
+                for col_idx, col_name in enumerate(table.columns):
+                    cell_value = str(row[col_name]) if pd.notna(row[col_name]) else ""
+                    
+                    if re.search(r'Units', cell_value, re.IGNORECASE):
+                        # Find the field name in the previous column
+                        if col_idx > 0:
+                            prev_col = table.columns[col_idx - 1]
+                            field_name = row[prev_col]
+                            if pd.notna(field_name) and str(field_name).strip():
+                                units_data[f"{str(field_name).strip()}_units"] = cell_value.strip()
+            
+        except Exception as e:
+            logger.debug(f"Error extracting units data: {e}")
+        
+        return units_data
+
     def process_pdf_file(self, pdf_path: Path) -> Dict[str, Any]:
         """Process a single PDF file and extract all data."""
         logger.info(f"Processing: {pdf_path.name}")
@@ -678,6 +803,121 @@ class PDFExtractor:
         except Exception as e:
             logger.error(f"Error saving to JSON: {e}")
     
+    def save_to_excel_structured(self, data: Dict[str, Any], output_path: Path):
+        """Save extracted data to Excel with better structure preservation."""
+        try:
+            with pd.ExcelWriter(output_path, engine='openpyxl') as writer:
+                # Save structured data with better organization
+                if data.get('structured_data'):
+                    # Create a more organized structured data sheet
+                    structured_data = data['structured_data']
+                    
+                    # Separate data into logical groups
+                    basic_info = {}
+                    technical_specs = {}
+                    custom_fields = {}
+                    
+                    for key, value in structured_data.items():
+                        if key.startswith('spec_udf_c'):
+                            custom_fields[key] = value
+                        elif key in ['tag_number', 'project_name', 'pid_no', 'service', 'location', 'line_no', 'equipment_no']:
+                            basic_info[key] = value
+                        else:
+                            technical_specs[key] = value
+                    
+                    # Create separate sheets for different data types
+                    if basic_info:
+                        df_basic = pd.DataFrame([basic_info])
+                        df_basic.to_excel(writer, sheet_name='Basic_Info', index=False)
+                        self._format_excel_sheet(writer, 'Basic_Info')
+                    
+                    if technical_specs:
+                        df_tech = pd.DataFrame([technical_specs])
+                        df_tech.to_excel(writer, sheet_name='Technical_Specs', index=False)
+                        self._format_excel_sheet(writer, 'Technical_Specs')
+                    
+                    if custom_fields:
+                        df_custom = pd.DataFrame([custom_fields])
+                        df_custom.to_excel(writer, sheet_name='Custom_Fields', index=False)
+                        self._format_excel_sheet(writer, 'Custom_Fields')
+                    
+                    # Also save the complete structured data
+                    df_complete = pd.DataFrame([structured_data])
+                    df_complete.to_excel(writer, sheet_name='Complete_Data', index=False)
+                    self._format_excel_sheet(writer, 'Complete_Data')
+                
+                # Save original tables with better formatting
+                if data.get('tables'):
+                    for i, table in enumerate(data['tables']):
+                        sheet_name = f'Original_Table_{i+1}'
+                        if len(sheet_name) > 31:
+                            sheet_name = f'Table_{i+1}'[:31]
+                        
+                        # Clean up the table data
+                        cleaned_table = table.copy()
+                        for col in cleaned_table.columns:
+                            cleaned_table[col] = cleaned_table[col].astype(str).str.strip()
+                        
+                        cleaned_table.to_excel(writer, sheet_name=sheet_name, index=False)
+                        self._format_excel_sheet(writer, sheet_name)
+                
+                # Save summary with more details
+                summary_data = {
+                    'Field': [
+                        'Filename', 'Processed Date', 'Raw Text Length', 
+                        'Basic Info Fields', 'Technical Spec Fields', 'Custom Fields',
+                        'Tables Extracted', 'Total Structured Fields'
+                    ],
+                    'Value': [
+                        data.get('filename', ''),
+                        data.get('processed_date', ''),
+                        data.get('raw_text_length', 0),
+                        len(basic_info) if 'basic_info' in locals() else 0,
+                        len(technical_specs) if 'technical_specs' in locals() else 0,
+                        len(custom_fields) if 'custom_fields' in locals() else 0,
+                        len(data.get('tables', [])),
+                        len(data.get('structured_data', {}))
+                    ]
+                }
+                df_summary = pd.DataFrame(summary_data)
+                df_summary.to_excel(writer, sheet_name='Summary', index=False)
+                self._format_excel_sheet(writer, 'Summary')
+            
+            logger.info(f"Structured data saved to: {output_path}")
+            
+        except Exception as e:
+            logger.error(f"Error saving structured Excel: {e}")
+    
+    def _format_excel_sheet(self, writer, sheet_name: str):
+        """Apply consistent formatting to Excel sheets."""
+        try:
+            worksheet = writer.sheets[sheet_name]
+            
+            # Format headers
+            header_font = Font(bold=True, color="FFFFFF")
+            header_fill = PatternFill(start_color="366092", end_color="366092", fill_type="solid")
+            
+            for cell in worksheet[1]:
+                cell.font = header_font
+                cell.fill = header_fill
+                cell.alignment = Alignment(horizontal="center")
+            
+            # Auto-adjust column widths
+            for column in worksheet.columns:
+                max_length = 0
+                column_letter = column[0].column_letter
+                for cell in column:
+                    try:
+                        if len(str(cell.value)) > max_length:
+                            max_length = len(str(cell.value))
+                    except:
+                        pass
+                adjusted_width = min(max_length + 2, 50)  # Cap at 50 characters
+                worksheet.column_dimensions[column_letter].width = adjusted_width
+                
+        except Exception as e:
+            logger.debug(f"Error formatting sheet {sheet_name}: {e}")
+
     def process_all_pdfs(self):
         """Process all PDF files in the input directory."""
         pdf_files = list(self.input_dir.glob("*.pdf"))
@@ -686,32 +926,34 @@ class PDFExtractor:
             logger.warning(f"No PDF files found in {self.input_dir}")
             return
         
-        logger.info(f"Found {len(pdf_files)} PDF files to process")
-        
         all_results = []
         
         for pdf_file in pdf_files:
             try:
                 # Process the PDF
                 result = self.process_pdf_file(pdf_file)
-                
                 if result:
-                    # Save individual results
-                    base_name = pdf_file.stem
-                    excel_path = self.output_dir / f"{base_name}_extracted.xlsx"
-                    json_path = self.output_dir / f"{base_name}_extracted.json"
+                    all_results.append(result)
                     
-                    self.save_to_excel(result, excel_path)
+                    # Save individual results with structured output
+                    output_name = f"{pdf_file.stem}_extracted_structured.xlsx"
+                    output_path = self.output_dir / output_name
+                    self.save_to_excel_structured(result, output_path)
+                    
+                    # Also save JSON for debugging
+                    json_name = f"{pdf_file.stem}_extracted.json"
+                    json_path = self.output_dir / json_name
                     self.save_to_json(result, json_path)
                     
-                    all_results.append(result)
-                
             except Exception as e:
                 logger.error(f"Error processing {pdf_file.name}: {e}")
         
         # Create combined report
         if all_results:
             self.create_combined_report(all_results)
+        
+        logger.info(f"Processed {len(all_results)} PDF files")
+        return all_results
     
     def create_combined_report(self, all_results: List[Dict[str, Any]]):
         """Create a combined report with all extracted data."""
